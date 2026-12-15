@@ -1,92 +1,82 @@
 # telescope.orbmux
 
-Press **tmux prefix → Space** to find an Orbmux thread by `workspace/session/thread`.
-Type `atl/oa/clbk` or `callback atl` to match `Atlas/OAuth/Callback`. Press
-**Enter** to open its reader in a new window in the same tmux session.
-**Esc** closes the picker and leaves your current window alone.
+Press **prefix → Space** or run **`:Telescope`** inside Orbmux to pick a
+thread in the current pane. Enter opens the selected reader. Backspace
+returns to the picker.
 
-The picker runs as a standalone program using the existing Orbmux CLI.
-The shortcut belongs to tmux, so it works while tmux has the keyboard.
-If you switched to the detached Orbmux client with **prefix → a**, return
-to tmux first. No Orbmux source changes or Lua configuration are required.
+The plugin runs in Orbmux's embedded Lua runtime using **Plug API v1**.
+It has no dependencies on other plugins, external interpreters, processes
+or terminal multiplexers.
 
-## Install
+## Install with Orbmux Plug
 
-You need a configured `orbmux`, Python 3, and [fzf](https://github.com/junegunn/fzf)
-with `--scheme=path` support. The shortcut also needs Bash and tmux with
-`display-popup` support.
+Add the repository to the list in `~/.config/orbmux/init.lua`. If you already
+have a `setup` call, add only the repository string to that list.
 
-### With the tmux Plugin Manager
-
-Add this line above the TPM `run` line in your tmux configuration.
-
-```tmux
-set -g @plugin 'danilpavlov/telescope.orbmux'
+```lua
+require("plug").setup({ "danilpavlov/telescope.orbmux" })
 ```
 
-Reload your configuration and press **prefix → I** (capital i) to install.
-The plugin uses your configured tmux prefix. It replaces the default
-`next-layout` binding on Space. To keep that binding, choose another key
-before loading the plugin, for example `set -g @telescope-orbmux-key 'f'`.
+In the dashboard or a reader in navigation mode, run `:Plug install`,
+review the revision and press `y` to approve. Use `:Plug update telescope.orbmux`
+for updates. Run `orbmux plug health` to find your configuration directory
+if you use a custom `XDG_CONFIG_HOME`.
 
-### Manual installation
+If you installed an earlier version through TPM, remove its `@plugin` or
+`run-shell` line from your tmux configuration. This version registers the
+shortcut directly with Orbmux.
 
-```sh
-git clone https://github.com/danilpavlov/telescope.orbmux.git ~/github/telescope.orbmux
-~/github/telescope.orbmux/telescope.py
-```
-
-To enable the shortcut, add this line to your tmux configuration and reload it.
-
-```tmux
-run-shell '"$HOME/github/telescope.orbmux/telescope.tmux"'
-```
-
-## Search
+## Use
 
 | Key | Action |
 | --- | --- |
-| Type | Fuzzy search the path, ignoring case |
-| ↑ / ↓ or Ctrl-P / Ctrl-N | Move the selection |
-| Ctrl-U | Clear the search |
-| Ctrl-R | Refresh the catalog and keep your query |
-| Enter | Open the selected thread |
-| Esc or Ctrl-C | Cancel |
+| Prefix then Space | Open the thread picker |
+| ↑ / ↓ or k / j | Move the selection |
+| Enter | Open the selected thread in this pane |
+| Backspace in the reader | Return to the picker |
+| Esc or q in the picker | Close the picker |
 
-The picker runs `orbmux start` to ensure the local orb is available, then
-reads `orbmux hosts --all`. It looks up workspace names in `workspaces.json`
-beside the resolved orb configuration. Sessions without a workspace appear
-under `Unassigned`. Each row represents one unarchived thread in an unarchived
-session. Empty sessions have no thread to open.
+The picker follows the pane's workspace and updates as visible threads
+change. Switch to **All sessions** in Orbmux to include all workspaces.
+Orbmux handles offline hosts and distinguishes threads by execution host
+and thread ID, even when their names match.
 
-Status and `host/thread_id` help distinguish identical paths. Only the path
-is searchable. Before opening the reader, the picker checks the thread and
-session IDs again. If the thread disappeared or its host is offline, you can
-refresh or choose another result.
+## Saved fuzzy filters
 
-## Command line
+[Plug v1](https://github.com/orbmux/orbmux/blob/master/docs/plugins.md)
+provides a live thread list with fixed row labels. It does not expose a
+text prompt, typed query, or workspace names to Lua. The picker supports
+saved filters. Typing in the list does not start a search.
 
-Run these commands from the checkout. The default action opens the reader in
-the current terminal. `--list` prints tab-separated paths, statuses and targets.
-`--print` runs the picker and prints only the selected target.
+To configure filters, replace the string in your plugin list with a table.
 
-```sh
-./telescope.py -q 'callback atl'
-./telescope.py --list -q 'atlas/oauth'
-./telescope.py --print
-./telescope.py --orbmux-bin /path/to/orbmux -c /path/to/orb.json
+```lua
+require("plug").setup({
+  {
+    "danilpavlov/telescope.orbmux",
+    opts = {
+      workspaces = { ["home/auth"] = "Atlas" },
+      filters = {
+        Auth = "atl/oa/clbk",
+        Review = "review api",
+      },
+    },
+  },
+})
 ```
 
-Command-line options take precedence over `ORBMUX_BIN` and `ORBMUX_CONFIG`.
-The popup also reads `@orbmux-bin` and `@orbmux-config` and can use the release
-binary built by the Orbmux tmux plugin. Defaults are `orbmux` on your PATH and
-`${XDG_CONFIG_HOME:-$HOME/.config}/orbmux/orb.json`.
+Run `:Plug reload` after saving. Use `:TelescopeAuth` to match
+`Atlas/OAuth/Callback` or `:TelescopeReview` to match both words in either
+order. Each word matches characters in order, ignoring ASCII case.
+
+- `filters` maps command suffixes to queries. Use letters, digits and underscores.
+- `query` sets the default filter for **prefix → Space** and `:Telescope`.
+  By default they show all visible threads.
+- `workspaces` optionally maps the owning `host/session_id` to a workspace
+  name for matching `workspace/session/thread`. Use `orbmux list-sessions`
+  to look up session IDs. Without an alias the matcher uses `session/thread`.
+  Aliases affect matching only. Orbmux controls visibility and row labels.
 
 ## Tests
 
-The terminal tests use a private tmux server and a disposable local orb.
-Run the full suite with Python 3.11 or later, tmux, fzf and an Orbmux binary.
-
-```sh
-ORBMUX_BIN=/path/to/orbmux python3 -m unittest discover -s tests -v
-```
+Run `lua tests/telescope.lua` or `luajit tests/telescope.lua` from the checkout.
