@@ -1,61 +1,78 @@
+local matcher = require("telescope.matcher")
 local M = {}
 
--- Plug's Lua sandbox omits string patterns. Compile the query once, keeping
--- UTF-8 characters intact so a match cannot span parts of two characters.
-local function terms(query)
-  local words, word = {}, {}
-  query = query:lower()
-  local i = 1
-  while i <= #query do
-    local byte = query:byte(i)
-    if byte == 32 or (byte >= 9 and byte <= 13) then
-      if #word > 0 then
-        words[#words + 1] = word
-        word = {}
-      end
-      i = i + 1
-    else
-      local size = byte < 128 and 1 or byte < 224 and 2 or byte < 240 and 3 or 4
-      word[#word + 1] = query:sub(i, i + size - 1)
-      i = i + size
-    end
-  end
-  if #word > 0 then words[#words + 1] = word end
-  return words
+local statuses = {
+  parked = "Parked", working = "Working", waiting_for_you = "Waiting for you",
+  turn_finished = "Turn finished", ready_for_review = "Ready for review",
+  failed = "Failed", interrupted = "Interrupted", done = "Done",
+}
+
+local function path(thread, aliases)
+  -- A session can have threads running on several hosts.
+  local workspace = aliases[thread.session_host .. "/" .. thread.session_id]
+    or thread.workspace_name
+  if workspace == "" then workspace = "Unassigned" end
+  local names = thread.session_name .. "/" .. thread.thread_name
+  if not workspace then return names end -- Older clients omit workspace_name.
+  return workspace .. "/" .. names
 end
 
-local function matches(path, word)
-  local cursor = 1
-  for _, char in ipairs(word) do
-    while cursor <= #path and path:sub(cursor, cursor + #char - 1) ~= char do
-      cursor = cursor + 1
-    end
-    if cursor > #path then return false end
-    cursor = cursor + #char
-  end
-  return true
+local function preview(thread, label)
+  local lines = {
+    label, "",
+    "Status    " .. (statuses[thread.status] or thread.status),
+    "Host      " .. thread.execution_host .. (thread.online and "" or " (offline)"),
+  }
+  if thread.provider then lines[#lines + 1] = "Provider  " .. thread.provider end
+  if thread.pending_request then lines[#lines + 1] = "Pending   " .. thread.pending_request end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "Session   " .. thread.session_host .. "/" .. thread.session_id
+  lines[#lines + 1] = "Thread    " .. thread.execution_host .. "/" .. thread.thread_id
+  return lines
 end
 
-local function picker(query, workspaces)
+local function by_relevance(a, b)
+  if a.score ~= b.score then return a.score > b.score end
+  if a.name ~= b.name then return a.name < b.name end
+  return a.address < b.address
+end
+
+local function results(threads, query, aliases)
+  local match = matcher.compile(query)
+  local items = {}
+  for i, thread in ipairs(threads) do
+    local label = path(thread, aliases)
+    local score, positions = match(label)
+    if score then
+      items[#items + 1] = {
+        index = i, label = label, highlights = positions, preview = preview(thread, label),
+        score = score, name = label:lower(), address = thread.execution_host .. "/" .. thread.thread_id,
+      }
+    end
+  end
+  table.sort(items, by_relevance)
+  return items
+end
+
+local function picker(query, aliases)
   assert(type(query) == "string", "Telescope queries must be strings")
-  local words = terms(query)
-  local title = #words == 0 and "Telescope" or "Telescope · " .. query
-
-  local function filter(thread)
-    if #words == 0 then return true end
-    -- Session ownership can differ from the host executing this thread.
-    local workspace = workspaces[thread.session_host .. "/" .. thread.session_id]
-    local path = thread.session_name .. "/" .. thread.thread_name
-    if workspace then path = workspace .. "/" .. path end
-    path = path:lower()
-    for _, word in ipairs(words) do
-      if not matches(path, word) then return false end
+  if not orb.ui.thread_picker then
+    -- Preserve saved filters for installations predating interactive panels.
+    local match = matcher.compile(query)
+    return function()
+      orb.ui.threads({
+        title = query == "" and "Telescope · list only" or "Telescope · " .. query,
+        filter = function(thread) return match(path(thread, aliases)) ~= nil end,
+      })
     end
-    return true
   end
-
   return function()
-    orb.ui.threads({ title = title, filter = filter })
+    orb.ui.thread_picker({
+      title = "Telescope · Threads",
+      prompt = "Find › ",
+      query = query,
+      items = function(threads, input) return results(threads, input, aliases) end,
+    })
   end
 end
 
@@ -67,15 +84,15 @@ end
 
 -- Plug calls setup after sourcing plugin/telescope.lua when opts are present.
 function M.setup(opts)
-  local workspaces = opts.workspaces or {}
-  for session, name in pairs(workspaces) do
+  local aliases = opts.workspaces or {}
+  for session, name in pairs(aliases) do
     assert(type(session) == "string" and type(name) == "string",
       "Telescope workspaces must map session addresses to names")
   end
-  default = picker(opts.query or "", workspaces)
+  default = picker(opts.query or "", aliases)
   for suffix, query in pairs(opts.filters or {}) do
     assert(type(suffix) == "string" and suffix ~= "", "Telescope filters need a command name")
-    orb.command("Telescope" .. suffix, picker(query, workspaces),
+    orb.command("Telescope" .. suffix, picker(query, aliases),
       { desc = "Find threads matching " .. query })
   end
 end
