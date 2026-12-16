@@ -19,11 +19,12 @@ search executable, terminal multiplexer or Neovim installation is required.
 ## Install with Plug
 
 Live search requires an Orbmux client with
-[`orb.ui.thread_picker`](https://github.com/orbmux/orbmux/blob/feat/plug-interactive-panels/docs/plugins.md#interactive-thread-pickers).
-Until that API lands in a release, build the client from the feature branch.
+[`orb.ui.thread_picker`](https://github.com/orbmux/orbmux/blob/master/docs/plugins.md#interactive-thread-pickers).
+If your client only shows a list, update it from Orbmux’s `master` branch
+and restart the dashboard.
 
 ```sh
-cargo install --locked --git https://github.com/orbmux/orbmux.git --branch feat/plug-interactive-panels orbmux
+cargo install --locked --git https://github.com/orbmux/orbmux.git --branch master orbmux
 ```
 
 Add the repository to `~/.config/orbmux/init.lua`. If you already call
